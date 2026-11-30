@@ -52,6 +52,28 @@ def _chunks(seq, n):
         yield seq[i:i + n]
 
 
+def _wanted_dirs(app_dirs):
+    wanted = set()
+    for a in app_dirs:
+        if not a:
+            continue
+        wanted.add(a)
+        try:
+            wanted.add(os.path.realpath(a))
+        except OSError:
+            pass
+    return wanted
+
+
+def _lock_mtime(app, conv):
+    for p in (os.path.join(app, "presence", conv + ".lock"), os.path.join(app, "brain", conv)):
+        try:
+            return os.stat(p).st_mtime
+        except OSError:
+            pass
+    return 0
+
+
 class Collector:
     def __init__(self, app_dir, pid=None, pane_fallback=None, conversations=(), links=None, live=True,
                  lsof="lsof", proc=resolve.PROC, clock=time.time, recheck=RECHECK, grace=LIVE_GRACE,
@@ -132,26 +154,23 @@ class Collector:
     async def held(self, app_dirs):
         """[(conv, app_dir, lock mtime)] of the held presence locks, or None when unknown."""
         paths = resolve.lock_paths(app_dirs)
-        if not paths:
-            return []
         open_paths = []
+        lsof_failed = False
         for chunk in _chunks(paths, CHUNK):
             out = await self._lsof(["-n", "-P", "-Fpn", "--"] + chunk)
             if out is None:
-                everything = set(await self._thread(resolve.proc_all_files, self.proc))
-                if not everything:
-                    return None
-                open_paths = [p for p in paths if p in everything]
+                lsof_failed = True
                 break
             open_paths += [p for ps in resolve.parse_lsof(out).values() for p in ps]
-        out = []
-        for conv, app in resolve.held_locks(open_paths):
-            try:
-                mtime = os.stat(os.path.join(app, "presence", conv + ".lock")).st_mtime
-            except OSError:
-                mtime = 0
-            out.append((conv, app, mtime))
-        return out
+        proc_paths = await self._thread(resolve.proc_all_files, self.proc)
+        if lsof_failed and not proc_paths:
+            return None
+        if proc_paths:
+            wanted = _wanted_dirs(app_dirs)
+            for conv, app in resolve.held_locks(proc_paths):
+                if app in wanted or os.path.realpath(app) in wanted:
+                    open_paths.append(os.path.join(app, "presence", conv + ".lock"))
+        return [(conv, app, _lock_mtime(app, conv)) for conv, app in resolve.held_locks(open_paths)]
 
     def _top(self):
         if self.links is None:

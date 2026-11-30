@@ -24,6 +24,7 @@ RECHECK = 3.0
 LSOF_TIMEOUT = 2.0
 PROC = "/proc"
 LOCK = re.compile(r"^(.+)\.lock$")
+OPEN_LOCK = re.compile(r"^(.+)\.lock(?: \(deleted\))?$")
 
 
 def pid_alive(pid):
@@ -83,7 +84,7 @@ def presence_lock(paths, prefer=None):
     found = []
     for path in paths:
         d, base = os.path.split(path)
-        m = LOCK.match(base)
+        m = OPEN_LOCK.match(base)
         if m and os.path.basename(d) == "presence":
             found.append((m.group(1), os.path.dirname(d)))
     if not found:
@@ -124,7 +125,7 @@ def held_locks(paths):
     seen, out = set(), []
     for path in paths:
         d, base = os.path.split(path)
-        m = LOCK.match(base)
+        m = OPEN_LOCK.match(base)
         if m and os.path.basename(d) == "presence" and m.group(1) not in seen:
             seen.add(m.group(1))
             out.append((m.group(1), os.path.dirname(d)))

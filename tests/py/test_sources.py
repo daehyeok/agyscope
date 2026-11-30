@@ -174,3 +174,28 @@ class CollectorTest(unittest.IsolatedAsyncioTestCase):
 
     def test_module_constants(self):
         self.assertEqual(sources.LIVE_GRACE, 600.0)
+
+    async def test_unlinked_pane_and_live_locks_via_proc(self):
+        app = app_with_locks()  # empty presence/ on disk: all active locks were unlinked
+        other = app_with_locks()
+        for conv, t in ((A, 100), (B, 200)):
+            b = os.path.join(app, "brain", conv)
+            os.makedirs(b)
+            os.utime(b, (t, t))
+        proc = tempfile.mkdtemp()
+        for pid, target in (
+            (101, os.path.join(app, "presence", A + ".lock (deleted)")),
+            (102, os.path.join(app, "presence", B + ".lock (deleted)")),
+            (103, os.path.join(other, "presence", "other-conv.lock (deleted)")),
+        ):
+            fd = os.path.join(proc, str(pid), "fd")
+            os.makedirs(fd)
+            os.symlink(target, os.path.join(fd, "7"))
+        lsof_del = lsof_printing("p101\nf7\nn%s/presence/%s.lock (deleted)\n" % (app, A))
+        col = Collector(app, pid=101, lsof=lsof_del, proc=proc)
+        rs = await col.collect()
+        self.assertEqual(roots(rs), [(A, "pane", True, False), (B, "live", True, False)])
+
+        col_live = Collector(app, lsof=lsof_printing("", rc=1), proc=proc)
+        rs_live = await col_live.collect()
+        self.assertEqual(roots(rs_live), [(B, "live", True, False), (A, "live", True, False)])

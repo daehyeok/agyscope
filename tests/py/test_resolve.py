@@ -114,6 +114,16 @@ class ResolveTest(unittest.TestCase):
     def test_not_a_presence_lock(self):
         self.assertEqual(resolve.presence_lock(["/x/locks/conv.lock", "/x/presence/notalock"]), (None, None))
 
+    def test_unlinked_presence_lock(self):
+        path = os.path.join(self.app, "presence", "conv-del.lock (deleted)")
+        self.assertEqual(resolve.presence_lock([path], self.app), ("conv-del", self.app))
+        self.assertEqual(resolve.held_locks([path, os.path.join(self.app, "presence", "conv-del.lock")]),
+                         [("conv-del", self.app)])
+        proc = self.fake_proc(os.getpid(), [path])
+        r = resolve.Resolver(self.app, pid=os.getpid(), lsof=os.path.join(self.tmp, "no-lsof"), proc=proc)
+        self.assertEqual(r.resolve(), "conv-del")
+        self.assertEqual(r.app_dir, self.app)
+
     def test_no_pointer_api(self):
         for name in ("state_dir", "pointer_path", "read_pointer_full", "read_pointer", "write_pointer"):
             self.assertFalse(hasattr(resolve, name), name)
